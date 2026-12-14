@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decision Tree — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script src="../assets/algos.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'decision-tree',
+  lead: 'โมเดลที่ตัดสินใจเหมือนแผนผังคำถาม “ใช่/ไม่ใช่” แบ่งพื้นที่ข้อมูลออกเป็นสี่เหลี่ยมย่อย ๆ จนแต่ละส่วนมีคลาสเดียวกันมากที่สุด',
+  intro: [
+    'Decision Tree (CART) เลือกฟีเจอร์และค่าเกณฑ์ที่แบ่งข้อมูลแล้วทำให้ <b>ความไม่บริสุทธิ์ (impurity)</b> ลดลงมากที่สุด แล้วทำซ้ำกับแต่ละกิ่งจนถึงเงื่อนไขหยุด',
+    'ขอบเขตการตัดสินใจจึงเป็น <b>เส้นตั้งฉากกับแกน</b> เสมอ ยิ่งต้นไม้ลึก ยิ่งแบ่งละเอียด และเสี่ยง overfitting',
+  ],
+  steps: [
+    'ทดลองทุกฟีเจอร์และทุกจุดแบ่งที่เป็นไปได้',
+    'เลือกการแบ่งที่ให้ Information Gain สูงสุด',
+    'แยกข้อมูลเป็นกิ่งซ้าย/ขวา แล้วทำซ้ำแบบ recursive',
+    'หยุดเมื่อถึง max depth, ข้อมูลน้อยเกินไป หรือโหนดบริสุทธิ์',
+  ],
+  formula: 'Gini(S)    = 1 − Σ pₖ²\nEntropy(S) = − Σ pₖ log₂ pₖ\n\nGain = I(S) − Σ (|Sᵥ|/|S|) · I(Sᵥ)',
+  pros: ['ตีความได้ง่ายมาก', 'ไม่ต้อง scale ข้อมูล', 'รองรับความสัมพันธ์ไม่เชิงเส้น'],
+  cons: ['overfit ง่ายเมื่อต้นไม้ลึก', 'ไม่เสถียร ข้อมูลเปลี่ยนนิดเดียวต้นไม้เปลี่ยนมาก'],
+});
+
+const NOTES = {
+  blobs: '<b>Blobs</b> — แบ่งได้ด้วยการแบ่งเพียงไม่กี่ครั้ง ต้นไม้ตื้น ๆ (depth 2–3) ก็แม่นยำสูงแล้ว',
+  moons: '<b>Moons</b> — ขอบเขตโค้ง ต้นไม้ต้องใช้หลายขั้นบันไดประกอบกันเพื่อประมาณเส้นโค้ง',
+  circles: '<b>Circles</b> — วงกลมถูกประมาณเป็นกล่องสี่เหลี่ยม ต้องใช้ความลึกพอสมควร',
+  xor: '<b>XOR</b> — โมเดลเชิงเส้นทำไม่ได้ แต่ต้นไม้แบ่งสองครั้งก็แก้ได้ทันที เป็นจุดแข็งของต้นไม้',
+  spiral: '<b>Spiral</b> — รูปทรงซับซ้อนมาก ต้นไม้ลึกจะจำข้อมูล train ได้หมดแต่ Test accuracy มักไม่ดีตาม',
+};
+
+let tree;
+const st = ML.classSetup(P, { type: 'moons', notes: NOTES, onChange: () => run() });
+const C = P.controls;
+const g = ML.group(C, 'โมเดล');
+const sDepth = ML.slider(g, { label: 'max_depth', min: 1, max: 15, value: 4 }, () => run());
+const sSplit = ML.slider(g, { label: 'min_samples_split', min: 2, max: 60, value: 2 }, () => run());
+const sLeaf = ML.slider(g, { label: 'min_samples_leaf', min: 1, max: 30, value: 1 }, () => run());
+const sCrit = ML.select(g, { label: 'criterion', options: [['gini', 'Gini impurity'], ['entropy', 'Entropy']], value: 'gini' }, () => run());
+const cLines = ML.check(g, { label: 'แสดงเส้นแบ่ง', value: true }, () => run());
+st.addDataGroup();
+
+const setM = ML.metrics(P.metricsHost, [['tr', 'Train accuracy'], ['te', 'Test accuracy'], ['lv', 'จำนวนใบ (leaves)'], ['dp', 'ความลึกจริง']]);
+const sub = ML.el('div', 'sub'); sub.innerHTML = '<div class="sub-title">โครงสร้างต้นไม้ (4 ชั้นแรก)</div><pre class="tree" id="treeText"></pre>';
+P.extra.append(sub);
+
+function drawSplits(node, x0, x1, y0, y1) {
+  if (!node.left) return;
+  const p = st.plot, c = p.ctx;
+  c.beginPath();
+  if (node.f === 0) { c.moveTo(p.sx(node.t), p.sy(y0)); c.lineTo(p.sx(node.t), p.sy(y1)); }
+  else { c.moveTo(p.sx(x0), p.sy(node.t)); c.lineTo(p.sx(x1), p.sy(node.t)); }
+  c.stroke();
+  if (node.f === 0) { drawSplits(node.left, x0, node.t, y0, y1); drawSplits(node.right, node.t, x1, y0, y1); }
+  else { drawSplits(node.left, x0, x1, y0, node.t); drawSplits(node.right, x0, x1, node.t, y1); }
+}
+
+function run() {
+  const tr = st.split.train;
+  tree = ALG.buildTree(tr.X, tr.y, { maxDepth: sDepth.get(), minSplit: sSplit.get(), minLeaf: sLeaf.get(), criterion: sCrit.get() });
+  const p = st.plot; p.clear();
+  p.region((x, y) => ALG.treePredict(tree, [x, y]), 160);
+  if (cLines.get()) {
+    const c = p.ctx; c.save(); c.strokeStyle = 'rgba(255,255,255,.35)'; c.lineWidth = 1;
+    drawSplits(tree, p.x0, p.x1, p.y0, p.y1); c.restore();
+  }
+  st.points(p);
+  const a = st.acc((x) => ALG.treePredict(tree, x)), s = ALG.treeStats(tree);
+  setM('tr', ML.pct(a.train)); setM('te', ML.pct(a.test)); setM('lv', s.leaves); setM('dp', s.depth);
+  document.getElementById('treeText').textContent = ALG.treeText(tree, 4);
+}
+
+st.regen();
+ML.fx();
+</script>
+</body>
+</html>

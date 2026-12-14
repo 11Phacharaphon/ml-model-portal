@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RNN — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="../assets/common.js"></script>
+<script src="../assets/seq.js"></script>
+<script>const P = ML.buildPage({
+  slug: 'rnn',
+  lead: 'โครงข่ายที่มี “ความจำ” สำหรับข้อมูลลำดับ อ่านข้อมูลทีละขั้นเวลา และส่ง hidden state ต่อไปยังขั้นถัดไป',
+  intro: [
+    'Recurrent Neural Network ใช้น้ำหนักชุดเดียวกันซ้ำทุกขั้นเวลา hidden state <b>hₜ</b> สรุปข้อมูลทั้งหมดที่เห็นมาจนถึงตอนนั้น จึงเหมาะกับอนุกรมเวลา ข้อความ และเสียง',
+    'ฝึกด้วย <b>Backpropagation Through Time (BPTT)</b> แต่ gradient ที่ไหลย้อนหลายขั้นมักเล็กลงเรื่อย ๆ (<b>vanishing gradient</b>) ทำให้จำความสัมพันธ์ระยะยาวได้ยาก',
+  ],
+  steps: [
+    'ตัดอนุกรมเวลาเป็นหน้าต่างยาว w จุด',
+    'ป้อนทีละจุด อัปเดต hidden state ด้วย tanh',
+    'ใช้ hidden state สุดท้ายทำนายค่าถัดไป',
+    'พยากรณ์ต่อเนื่องโดยป้อนค่าที่ทำนายกลับเข้าไป',
+  ],
+  formula: 'hₜ = tanh(Wₓ xₜ + Wₕ hₜ₋₁ + b)\nŷ = W_o h_T + c\n\nLoss = (1/n) Σ (y − ŷ)²\n∂L/∂h₀ ∝ Π Wₕᵀ·diag(tanh′) → 0',
+  pros: ['รองรับลำดับความยาวใด ๆ', 'พารามิเตอร์น้อย ใช้น้ำหนักร่วมกัน'],
+  cons: ['vanishing / exploding gradient', 'จำระยะยาวไม่ดี', 'ประมวลผลขนานยาก'],
+});
+ML.seqLab(P, 'rnn', {
+  sine: '<b>คลื่นไซน์</b> — RNN เรียนรู้ได้ง่าย window ~10–15 ครอบคลุมครึ่งคาบก็เพียงพอ',
+  mix: '<b>ผสม 2 ความถี่</b> — ต้องจำรูปแบบยาวขึ้น ลองเพิ่ม window และ hidden units',
+  square: '<b>คลื่นสี่เหลี่ยม</b> — ช่วงคงที่ยาวทำให้ต้องจำว่าอยู่ในช่วงนั้นมานานเท่าไร RNN มักพลาดจังหวะการเปลี่ยน',
+  saw: '<b>ฟันเลื่อย</b> — มีการกระโดดฉับพลัน ดูว่าโมเดลจับจังหวะการรีเซ็ตได้หรือไม่',
+  season: '<b>แนวโน้ม + ฤดูกาล</b> — ช่วง Test มีค่าสูงกว่าที่เคยเห็นตอน train เป็นการทดสอบการ extrapolate',
+  noisy: '<b>มีสัญญาณรบกวน</b> — one-step ทำนายได้ดี แต่ free-run จะสะสมความคลาดเคลื่อนตามเวลา',
+});
+ML.fx();
+</script>
+</body>
+</html>

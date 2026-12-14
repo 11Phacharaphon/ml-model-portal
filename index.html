@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ML Model Portal — Interactive Machine Learning</title>
+<meta name="description" content="เรียนรู้ 10 โมเดล Machine Learning แบบ interactive: Linear Regression, Decision Tree, Random Forest, MLP, RNN, LSTM, Transformer, SVM, kNN, K-Means">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<main class="page">
+  <section class="portal-hero">
+    <span class="tag">Interactive Machine Learning Lab</span>
+    <h1><span class="gt">ML Model Portal</span><small>สำรวจ ทดลอง และปรับจูน 10 โมเดล Machine Learning แบบเรียลไทม์</small></h1>
+    <p class="lead">ทุกโมเดลคำนวณจริงในเบราว์เซอร์ เลือกชุดข้อมูล ปรับพารามิเตอร์ แล้วดูโมเดลเรียนรู้ต่อหน้าคุณ</p>
+    <div class="stats">
+      <div class="stat"><div class="n">10</div><div class="l">Models</div></div>
+      <div class="stat"><div class="n">40+</div><div class="l">Parameters</div></div>
+      <div class="stat"><div class="n">25+</div><div class="l">Datasets</div></div>
+      <div class="stat"><div class="n">100%</div><div class="l">In-Browser</div></div>
+    </div>
+  </section>
+
+  <div class="filters" id="filters"></div>
+  <div class="grid" id="grid"></div>
+
+  <div class="footer">ML Model Portal · Built with vanilla JavaScript &amp; TensorFlow.js</div>
+</main>
+<script src="assets/common.js"></script>
+<script>
+  ML.renderTopbar(null);
+  const grid = document.getElementById('grid');
+  const cats = [
+    { value: 'all', label: 'ทั้งหมด' },
+    { value: 'supervised', label: 'Supervised' },
+    { value: 'unsupervised', label: 'Unsupervised' },
+    { value: 'deep', label: 'Deep Learning' },
+  ];
+  function render(cat) {
+    grid.innerHTML = '';
+    let k = 0;
+    ML.MODELS.forEach((m, i) => {
+      if (cat !== 'all' && m.cat !== cat) return;
+      const a = document.createElement('a');
+      a.className = 'mcard reveal'; a.href = 'models/' + m.slug + '.html';
+      a.style.transitionDelay = (k++ * 60) + 'ms';
+      a.innerHTML = `<span class="no">${String(i + 1).padStart(2, '0')}</span><div class="ic">${m.icon}</div>
+        <h3>${m.name}</h3><div class="th">${m.th}</div><div class="cat">${m.type}</div>
+        <p>${m.desc}</p><span class="go">เปิดห้องทดลอง <span>→</span></span>`;
+      grid.append(a);
+      requestAnimationFrame(() => requestAnimationFrame(() => a.classList.add('in')));
+      a.addEventListener('transitionend', () => (a.style.transitionDelay = '0ms'), { once: true });
+    });
+  }
+  ML.chips(document.getElementById('filters'), cats, 'all', render);
+  render('all');
+  ML.fx({ particles: true });
+</script>
+</body>
+</html>

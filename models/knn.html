@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kNN — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script src="../assets/algos.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'knn',
+  lead: 'โมเดลที่เรียบง่ายที่สุด: จะทำนายจุดใหม่ ให้ดูว่าเพื่อนบ้านที่ใกล้ที่สุด k จุดส่วนใหญ่เป็นคลาสอะไร',
+  intro: [
+    'k-Nearest Neighbors เป็นโมเดลแบบ <b>lazy learning</b> ไม่มีการฝึก เพียงเก็บข้อมูลทั้งหมดไว้ แล้วคำนวณระยะทางเมื่อต้องทำนาย',
+    'ค่า <b>k</b> ควบคุมความเรียบของขอบเขต k น้อย = ขอบเขตหยัก ไวต่อ noise (overfit) ส่วน k มาก = ขอบเขตเรียบ แต่อาจ underfit',
+  ],
+  steps: [
+    'คำนวณระยะทางจากจุดใหม่ไปยังทุกจุดใน train set',
+    'เลือก k จุดที่ใกล้ที่สุด',
+    'โหวตคลาส (หรือถ่วงน้ำหนักด้วย 1/ระยะทาง)',
+    'คลาสที่ได้คะแนนสูงสุดคือคำตอบ',
+  ],
+  formula: 'Euclidean: d = √Σ (xᵢ − yᵢ)²\nManhattan: d = Σ |xᵢ − yᵢ|\nChebyshev: d = max |xᵢ − yᵢ|\n\nŷ = argmax_c Σ_{i∈N_k(x)} wᵢ · 𝟙[yᵢ = c]',
+  pros: ['เข้าใจง่าย ไม่มีขั้นตอนฝึก', 'ขอบเขตยืดหยุ่นตามข้อมูล', 'เพิ่มข้อมูลใหม่ได้ทันที'],
+  cons: ['ทำนายช้าเมื่อข้อมูลมาก', 'ไวต่อ scale ของฟีเจอร์และมิติสูง'],
+});
+
+const NOTES = {
+  blobs: '<b>Blobs</b> — k ปานกลาง (7–15) ให้ขอบเขตเรียบและแม่นยำ k=1 จะสร้างเกาะเล็ก ๆ รอบจุด noise',
+  moons: '<b>Moons</b> — kNN ปรับตามรูปทรงโค้งได้ดีโดยธรรมชาติ ลองเพิ่ม k แล้วดูขอบเขตเรียบขึ้น',
+  circles: '<b>Circles</b> — ทำงานได้ดีมาก เพราะจุดที่อยู่ใกล้กันมักอยู่ในวงเดียวกัน',
+  xor: '<b>XOR</b> — แก้ได้ตรง ๆ แต่ k ที่ใหญ่เกินไปจะเริ่มเบลอบริเวณจุดกึ่งกลาง',
+  spiral: '<b>Spiral</b> — k น้อยจำเป็นสำหรับแขนเกลียวที่อยู่ใกล้กัน k มากจะผสมแขนเข้าด้วยกัน',
+};
+
+let query = [0.25, 0.1];
+const st = ML.classSetup(P, { type: 'moons', notes: NOTES, onChange: () => run(), legend: [['', '#fff', 'จุดที่ต้องการทำนาย']] });
+const C = P.controls;
+const g = ML.group(C, 'โมเดล');
+const sK = ML.slider(g, { label: 'k (จำนวนเพื่อนบ้าน)', min: 1, max: 51, value: 5 }, () => run());
+const sM = ML.select(g, { label: 'distance metric', options: [['euclidean', 'Euclidean'], ['manhattan', 'Manhattan'], ['chebyshev', 'Chebyshev']], value: 'euclidean' }, () => run());
+const sW = ML.select(g, { label: 'weights', options: [['uniform', 'Uniform'], ['distance', 'Distance (1/d)']], value: 'uniform' }, () => run());
+st.addDataGroup();
+
+const setM = ML.metrics(P.metricsHost, [['tr', 'Train accuracy'], ['te', 'Test accuracy'], ['q', 'P(คลาส B) ที่จุดทำนาย']]);
+st.plot.canvas.style.cursor = 'crosshair';
+const move = (e) => { const r = st.plot.canvas.getBoundingClientRect(); query = [st.plot.ix(e.clientX - r.left), st.plot.iy(e.clientY - r.top)]; drawQuery(); };
+let dragging = false;
+st.plot.canvas.addEventListener('mousedown', (e) => { dragging = true; move(e); });
+window.addEventListener('mouseup', () => (dragging = false));
+st.plot.canvas.addEventListener('mousemove', (e) => dragging && move(e));
+
+let base = null;
+function run() {
+  const tr = st.split.train, k = Math.min(sK.get(), tr.X.length), m = sM.get(), w = sW.get() === 'distance';
+  const f = (x) => ALG.knnPredict(tr.X, tr.y, x, k, m, w);
+  const p = st.plot; p.clear(); p.region((x, y) => f([x, y]), 90); st.points(p);
+  base = p.ctx.getImageData(0, 0, p.canvas.width, p.canvas.height);
+  // accuracy (train uses leave-in, as sklearn does)
+  const a = st.acc(f); setM('tr', ML.pct(a.train)); setM('te', ML.pct(a.test));
+  drawQuery();
+}
+function drawQuery() {
+  const p = st.plot, c = p.ctx, tr = st.split.train, k = Math.min(sK.get(), tr.X.length), m = sM.get();
+  if (base) c.putImageData(base, 0, 0);
+  const nb = ALG.knnNeighbors(tr.X, query, k, m), qx = p.sx(query[0]), qy = p.sy(query[1]);
+  const R = nb[nb.length - 1][0];
+  c.save(); c.strokeStyle = 'rgba(255,255,255,.35)'; c.setLineDash([4, 4]); c.lineWidth = 1;
+  c.beginPath();
+  const rx = (R / (p.x1 - p.x0)) * p.iw, ry = (R / (p.y1 - p.y0)) * p.ih;
+  if (m === 'euclidean') c.ellipse(qx, qy, rx, ry, 0, 0, 6.283);
+  else if (m === 'chebyshev') c.rect(qx - rx, qy - ry, 2 * rx, 2 * ry);
+  else { c.moveTo(qx, qy - ry); c.lineTo(qx + rx, qy); c.lineTo(qx, qy + ry); c.lineTo(qx - rx, qy); c.closePath(); }
+  c.stroke(); c.setLineDash([]);
+  c.strokeStyle = 'rgba(255,255,255,.75)';
+  for (const [, i] of nb) { c.beginPath(); c.moveTo(qx, qy); c.lineTo(p.sx(tr.X[i][0]), p.sy(tr.X[i][1])); c.stroke(); }
+  c.fillStyle = '#fff'; c.beginPath(); c.arc(qx, qy, 6, 0, 6.283); c.fill();
+  c.strokeStyle = ML.BG; c.lineWidth = 2; c.stroke();
+  c.restore();
+  setM('q', ALG.knnPredict(tr.X, tr.y, query, k, m, sW.get() === 'distance').toFixed(2));
+}
+
+st.regen();
+ML.fx();
+</script>
+</body>
+</html>

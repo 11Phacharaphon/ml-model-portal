@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linear Regression — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script src="../assets/algos.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'linear-regression',
+  lead: 'โมเดลพื้นฐานที่สุดสำหรับทำนายค่าตัวเลขต่อเนื่อง โดยหาเส้นที่ลากผ่านข้อมูลให้ใกล้ทุกจุดมากที่สุด',
+  intro: [
+    'Linear Regression สมมติว่าค่าเป้าหมาย <b>y</b> เป็นผลรวมเชิงเส้นของฟีเจอร์ เมื่อเพิ่มฟีเจอร์กำลังสูง (x², x³, …) จะกลายเป็น <b>Polynomial Regression</b> ที่โค้งตามข้อมูลได้',
+    'การเพิ่มดีกรีมากเกินไปทำให้ <b>overfitting</b> ส่วน <b>Ridge (L2)</b> ช่วยลงโทษน้ำหนักที่ใหญ่เกินไปให้เส้นเรียบขึ้น',
+  ],
+  steps: [
+    'สร้างฟีเจอร์ 1, x, x², …, x<sup>d</sup> ตามดีกรีที่เลือก',
+    'นิยาม Loss เป็น Mean Squared Error (MSE)',
+    'หาน้ำหนัก w ด้วยสมการปกติ (Normal Equation) หรือ Gradient Descent',
+    'ใช้ w ทำนายค่าของข้อมูลใหม่',
+  ],
+  formula: 'ŷ = w₀ + w₁x + w₂x² + … + w_d x^d\n\nLoss = (1/n) Σ (yᵢ − ŷᵢ)² + λ Σ wⱼ²\n\nw* = (XᵀX + λI)⁻¹ Xᵀy\nw ← w − η ∇Loss',
+  pros: ['เร็ว เข้าใจง่าย', 'ตีความน้ำหนักได้', 'มีคำตอบแบบปิด'],
+  cons: ['จับความสัมพันธ์ไม่เชิงเส้นไม่ได้หากไม่สร้างฟีเจอร์เพิ่ม', 'ไวต่อค่าผิดปกติ'],
+});
+
+const NOTES = {
+  linear: '<b>ข้อมูลเชิงเส้น</b> — ดีกรี 1 ก็เพียงพอ หากเพิ่มดีกรีสูง ๆ เส้นจะเริ่มส่ายตามสัญญาณรบกวน และ Test MSE จะแย่ลง',
+  quadratic: '<b>ข้อมูลกำลังสอง</b> — เส้นตรงจะ underfit อย่างชัดเจน ลองดีกรี 2 จะเห็นว่าเส้นพอดีกับรูปทรงพาราโบลา',
+  sine: '<b>คลื่นไซน์</b> — ต้องใช้ดีกรีสูงพอ (ราว 5–7) จึงจะจับรูปคลื่นได้ ใช้ λ ช่วยป้องกันการแกว่งที่ขอบ',
+  outliers: '<b>ข้อมูลมีค่าผิดปกติ</b> — MSE ลงโทษความคลาดเคลื่อนแบบยกกำลังสอง ค่าผิดปกติไม่กี่จุดจึงดึงเส้นให้เอียงได้มาก',
+};
+
+let type = 'linear', seed = 1, data, split;
+const DOM = [-1.15, 1.15, -1.7, 1.7];
+const prev = new ML.Plot(P.previewCanvas, { aspect: 0.78, domain: DOM });
+const plot = new ML.Plot(P.plotCanvas, { aspect: 0.6, domain: DOM });
+
+const C = P.controls;
+const gm = ML.group(C, 'โมเดล');
+const sDeg = ML.slider(gm, { label: 'ดีกรีพหุนาม (degree)', min: 1, max: 12, value: 1 }, () => run());
+const sLam = ML.slider(gm, { label: 'Ridge λ (L2)', min: -6, max: 1, step: 0.1, value: 1e-6, log: true, fmt: (v) => (v < 1.1e-6 ? '0' : v.toExponential(1)) }, () => run());
+const sMet = ML.select(gm, { label: 'วิธีหาน้ำหนัก', options: [['closed', 'Normal Equation'], ['gd', 'Gradient Descent']], value: 'closed' }, () => { toggleGD(); run(); });
+const go = ML.group(C, 'Gradient Descent');
+const sLr = ML.slider(go, { label: 'Learning rate (η)', min: -3, max: 0.2, step: 0.05, value: 0.3, log: true }, () => run());
+const sEp = ML.slider(go, { label: 'Epochs', min: 1, max: 3000, value: 300 }, () => run());
+const gd = ML.group(C, 'ข้อมูล');
+const sN = ML.slider(gd, { label: 'จำนวนจุด', min: 10, max: 200, value: 60 }, () => regen());
+const sNoise = ML.slider(gd, { label: 'สัญญาณรบกวน', min: 0, max: 0.6, step: 0.01, value: 0.15 }, () => regen());
+const cRes = ML.check(gd, { label: 'แสดงเส้น residual', value: false }, () => run());
+const bt = ML.el('div', 'btns'); gd.append(bt);
+ML.button(bt, 'สุ่มข้อมูลใหม่', () => { seed++; regen(); }, true);
+
+function toggleGD() { go.style.display = sMet.get() === 'gd' ? '' : 'none'; lossWrap.style.display = go.style.display; }
+
+ML.legend(P.legend, [['', ML.rgb(ML.C0), 'Train'], ['', 'transparent;border:2px solid ' + ML.rgb(ML.C1), 'Test'], ['ln', '#8b9cff', 'เส้นที่โมเดลทำนาย'], ['ln', 'rgba(255,255,255,.35)', 'ฟังก์ชันจริง']]);
+const setM = ML.metrics(P.metricsHost, [['tr', 'Train MSE'], ['te', 'Test MSE'], ['r2', 'Test R²'], ['w', 'จำนวนพารามิเตอร์']]);
+const lossPlot = ML.sub(P.extra, 'Training loss (MSE) ต่อ epoch');
+const lossWrap = lossPlot.canvas.parentElement;
+
+function regen() {
+  data = ML.regData(type, sN.get(), sNoise.get(), seed);
+  const d2 = { X: data.x.map((x, i) => [x, data.y[i]]), y: data.x.map(() => 0) };
+  const sp = ML.split(d2, 0.3, seed);
+  split = { tr: sp.train.X, te: sp.test.X };
+  drawPreview(); run();
+}
+
+function fit(deg, lam, method) {
+  const X = split.tr.map((p) => ALG.polyFeatures(p[0], deg)), y = split.tr.map((p) => p[1]), n = X.length, k = deg + 1;
+  if (method === 'closed') {
+    const M = [], v = new Array(k).fill(0);
+    for (let a = 0; a < k; a++) { M.push(new Array(k).fill(0)); }
+    for (let i = 0; i < n; i++) for (let a = 0; a < k; a++) { v[a] += X[i][a] * y[i] / n; for (let b = 0; b < k; b++) M[a][b] += X[i][a] * X[i][b] / n; }
+    for (let a = 1; a < k; a++) M[a][a] += lam;
+    M[0][0] += 1e-10;
+    return { w: ALG.solve(M, v), loss: [] };
+  }
+  const w = new Array(k).fill(0), lr = sLr.get(), loss = [];
+  for (let e = 0; e < sEp.get(); e++) {
+    const g = new Array(k).fill(0); let L = 0;
+    for (let i = 0; i < n; i++) { let p = 0; for (let a = 0; a < k; a++) p += w[a] * X[i][a]; const r = p - y[i]; L += r * r; for (let a = 0; a < k; a++) g[a] += (2 * r * X[i][a]) / n; }
+    for (let a = 0; a < k; a++) w[a] -= lr * (g[a] + (a ? 2 * lam * w[a] : 0));
+    loss.push(L / n);
+    if (!isFinite(L)) break;
+  }
+  return { w, loss };
+}
+const predict = (w, x) => { let s = 0, p = 1; for (let a = 0; a < w.length; a++) { s += w[a] * p; p *= x; } return s; };
+const mse = (w, pts) => pts.reduce((s, p) => s + (predict(w, p[0]) - p[1]) ** 2, 0) / pts.length;
+
+function drawPreview() {
+  prev.clear();
+  const xs = []; for (let x = -1.1; x <= 1.1; x += 0.01) xs.push(x);
+  prev.line(xs, xs.map((x) => ML.regTrue(type, x)), { color: 'rgba(255,255,255,.3)', dash: [5, 5], width: 1.5 });
+  prev.points(data.x.map((x, i) => [x, data.y[i]]), null, { r: 3.5, colors: data.x.map(() => '#a78bfa') });
+}
+
+function run() {
+  const deg = sDeg.get(), lam = sLam.get() < 1.1e-6 ? 0 : sLam.get(), method = sMet.get();
+  const { w, loss } = fit(deg, lam, method);
+  plot.clear();
+  const xs = []; for (let x = -1.15; x <= 1.15; x += 0.005) xs.push(x);
+  plot.clip(() => {
+    plot.line(xs, xs.map((x) => ML.regTrue(type, x)), { color: 'rgba(255,255,255,.3)', dash: [5, 5], width: 1.5 });
+    if (cRes.get()) {
+      const c = plot.ctx; c.save(); c.strokeStyle = 'rgba(244,114,182,.7)'; c.lineWidth = 1.2;
+      for (const p of split.tr) { c.beginPath(); c.moveTo(plot.sx(p[0]), plot.sy(p[1])); c.lineTo(plot.sx(p[0]), plot.sy(predict(w, p[0]))); c.stroke(); }
+      c.restore();
+    }
+    plot.line(xs, xs.map((x) => predict(w, x)), { color: '#8b9cff', width: 3 });
+  });
+  plot.points(split.tr, split.tr.map(() => 0), { r: 4.5 });
+  plot.points(split.te, null, { r: 4.5, hollow: true, colors: split.te.map(() => ML.rgb(ML.C1)) });
+  const trm = mse(w, split.tr), tem = mse(w, split.te);
+  const ym = split.te.reduce((s, p) => s + p[1], 0) / split.te.length;
+  const sst = split.te.reduce((s, p) => s + (p[1] - ym) ** 2, 0) / split.te.length;
+  const f = (v) => (isFinite(v) ? (v > 999 ? v.toExponential(1) : v.toFixed(4)) : 'diverged');
+  setM('tr', f(trm)); setM('te', f(tem)); setM('r2', isFinite(tem) ? (1 - tem / sst).toFixed(3) : '—'); setM('w', deg + 1);
+  if (method === 'gd') ML.lineChart(lossPlot, [{ data: loss.filter(isFinite), color: '#a78bfa' }], { logY: true, label: 'log₁₀(MSE)' });
+}
+
+ML.dataExplorer({ types: ML.REG_TYPES, value: type, notes: NOTES, onChange: (v) => { type = v; regen(); } });
+plot.onresize = () => { plot.resize(); prev.resize(); lossPlot.resize(); drawPreview(); run(); };
+toggleGD(); regen();
+ML.fx();
+</script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LSTM — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="../assets/common.js"></script>
+<script src="../assets/seq.js"></script>
+<script>const P = ML.buildPage({
+  slug: 'lstm',
+  lead: 'RNN รุ่นพัฒนาที่มีเซลล์ความจำและประตู (gates) คอยตัดสินใจว่าจะจำ ลืม หรือส่งต่อข้อมูลใด ช่วยให้จำรูปแบบระยะยาวได้',
+  intro: [
+    'Long Short-Term Memory เพิ่ม <b>cell state cₜ</b> ที่เป็นเหมือนสายพานข้อมูล ซึ่ง gradient ไหลผ่านได้โดยแทบไม่ถูกลดทอน แก้ปัญหา vanishing gradient ของ RNN',
+    'มี 3 ประตู: <b>forget gate</b> เลือกลืม, <b>input gate</b> เลือกเขียนข้อมูลใหม่ และ <b>output gate</b> เลือกส่งออกเป็น hidden state',
+  ],
+  steps: [
+    'forget gate fₜ ตัดสินว่าจะเก็บความจำเดิมไว้เท่าไร',
+    'input gate iₜ และค่าผู้สมัคร c̃ₜ เขียนข้อมูลใหม่ลงเซลล์',
+    'อัปเดต cell state cₜ = fₜ⊙cₜ₋₁ + iₜ⊙c̃ₜ',
+    'output gate oₜ กำหนด hidden state hₜ',
+  ],
+  formula: 'fₜ = σ(W_f[hₜ₋₁, xₜ] + b_f)\niₜ = σ(W_i[hₜ₋₁, xₜ] + b_i)\nc̃ₜ = tanh(W_c[hₜ₋₁, xₜ] + b_c)\ncₜ = fₜ ⊙ cₜ₋₁ + iₜ ⊙ c̃ₜ\noₜ = σ(W_o[hₜ₋₁, xₜ] + b_o)\nhₜ = oₜ ⊙ tanh(cₜ)',
+  pros: ['จำความสัมพันธ์ระยะยาวได้ดี', 'ฝึกเสถียรกว่า RNN ธรรมดา'],
+  cons: ['พารามิเตอร์มากกว่า RNN ~4 เท่า', 'ช้ากว่า และยังประมวลผลขนานได้จำกัด'],
+});
+ML.seqLab(P, 'lstm', {
+  sine: '<b>คลื่นไซน์</b> — LSTM ฝึกได้เสถียร พยากรณ์ต่อเนื่องได้หลายคาบ',
+  mix: '<b>ผสม 2 ความถี่</b> — เทียบกับหน้า RNN ด้วยพารามิเตอร์เดียวกัน LSTM มักทำ free-run ได้ดีกว่า',
+  square: '<b>คลื่นสี่เหลี่ยม</b> — cell state ช่วยนับว่าอยู่ในช่วงคงที่มานานเท่าไร จึงจับจังหวะการเปลี่ยนได้แม่นกว่า',
+  saw: '<b>ฟันเลื่อย</b> — gate เรียนรู้ที่จะ “รีเซ็ต” ความจำเมื่อค่ากระโดดลง',
+  season: '<b>แนวโน้ม + ฤดูกาล</b> — LSTM จับฤดูกาลได้ แต่การ extrapolate แนวโน้มนอกช่วงที่เคยเห็นยังยาก',
+  noisy: '<b>มีสัญญาณรบกวน</b> — ลองเพิ่ม window ให้ LSTM เฉลี่ย noise ออกจากรูปแบบหลัก',
+});
+ML.fx();
+</script>
+</body>
+</html>

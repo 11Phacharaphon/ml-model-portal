@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transformer — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+<style>
+  .tokin{width:100%;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:#0e1428;color:var(--ink);font:inherit;font-size:14px;margin-top:12px;outline:none}
+  .tokin:focus{border-color:var(--line2)}
+  .toks{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+  .tok{font-family:var(--mono);font-size:13px;padding:4px 10px;border-radius:8px;border:1px solid var(--line);color:var(--muted);cursor:pointer;background:transparent}
+  .tok.on{background:#fff;color:#0a0f1e;border-color:#fff}
+  .heads{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .heads canvas{cursor:pointer}
+  .heads .h{font-size:11.5px;color:var(--dim);text-align:center;margin-top:4px;font-family:var(--mono)}
+  .heads .sel canvas{border-color:#fff}
+</style>
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'transformer',
+  lead: 'สถาปัตยกรรมเบื้องหลัง GPT และ BERT ใช้ self-attention ให้ทุกโทเคนดึงข้อมูลจากโทเคนอื่นในลำดับได้โดยตรง พร้อมกันทั้งหมด',
+  intro: [
+    'Transformer ไม่อ่านทีละขั้นแบบ RNN แต่ให้ทุกโทเคนสร้าง <b>Query</b>, <b>Key</b>, <b>Value</b> แล้วคำนวณว่าควร “ให้ความสนใจ” โทเคนอื่นมากน้อยเพียงใด ทำให้ประมวลผลขนานได้และจับความสัมพันธ์ระยะไกลได้ดี',
+    '<b>Multi-head attention</b> ทำหลายหัวพร้อมกัน แต่ละหัวเรียนรู้ความสัมพันธ์คนละแบบ และ <b>positional encoding</b> เติมข้อมูลตำแหน่ง เพราะ attention เองไม่รู้ลำดับ',
+  ],
+  steps: [
+    'แปลงโทเคนเป็นเวกเตอร์ (embedding) + positional encoding',
+    'คูณด้วย W_Q, W_K, W_V ได้ Q, K, V ของแต่ละหัว',
+    'คะแนน = QKᵀ/√d_k → softmax ได้น้ำหนัก attention',
+    'ผลรวมถ่วงน้ำหนักของ V → รวมทุกหัว → Feed-forward',
+  ],
+  formula: 'Attention(Q,K,V) = softmax(QKᵀ / √d_k) V\n\nheadᵢ = Attention(XW_Qⁱ, XW_Kⁱ, XW_Vⁱ)\nMHA = Concat(head₁…head_h) W_O\n\nPE(pos,2i)   = sin(pos / 10000^(2i/d))\nPE(pos,2i+1) = cos(pos / 10000^(2i/d))',
+  pros: ['ประมวลผลขนานได้เต็มที่', 'จับความสัมพันธ์ระยะไกลได้ดีเยี่ยม', 'ขยายขนาดได้ดีมาก'],
+  cons: ['ต้นทุน O(n²) ตามความยาวลำดับ', 'ต้องการข้อมูลและพลังประมวลผลมหาศาล'],
+});
+
+const TEXTS = {
+  en: 'the cat sat on the mat because the cat was tired',
+  th: 'แมว ตัว นี้ นอน บน เสื่อ เพราะ แมว ตัว นี้ เหนื่อย',
+  num: '3 1 4 1 5 9 2 6 5 3 5',
+  code: 'for i in range ( n ) : print ( i )',
+  custom: 'attention is all you need',
+};
+const TYPES = [
+  { value: 'en', label: 'ประโยคอังกฤษ' }, { value: 'th', label: 'ประโยคไทย' },
+  { value: 'num', label: 'ลำดับตัวเลข' }, { value: 'code', label: 'โค้ดโปรแกรม' }, { value: 'custom', label: 'พิมพ์เอง' },
+];
+const NOTES = {
+  en: '<b>ประโยคอังกฤษ</b> — คำที่ซ้ำกัน เช่น “the”, “cat” จะให้ความสนใจกันสูง คล้ายการเชื่อมโยงคำที่อ้างถึงสิ่งเดียวกัน',
+  th: '<b>ประโยคไทย</b> — ภาษาไทยไม่มีช่องว่างระหว่างคำ ต้องตัดคำ (tokenize) ก่อน ที่นี่แบ่งคำด้วยเว้นวรรค',
+  num: '<b>ลำดับตัวเลข</b> — ตัวเลขที่เหมือนกันดึงดูดกัน ลองเพิ่ม positional encoding แล้วดูว่าความสนใจเริ่มขึ้นกับระยะห่าง',
+  code: '<b>โค้ดโปรแกรม</b> — วงเล็บเปิด/ปิดและตัวแปรที่ซ้ำ (i) เชื่อมโยงกันได้แม้อยู่ห่างกัน',
+  custom: '<b>พิมพ์เอง</b> — พิมพ์ข้อความ คั่นโทเคนด้วยเว้นวรรค แล้วดู attention เปลี่ยนแบบเรียลไทม์',
+};
+
+let type = 'en', tokens = [], sel = 2, headView = 0, attn = [], PE = [];
+const inp = ML.el('input', 'tokin'); inp.value = TEXTS.en;
+inp.addEventListener('input', () => { TEXTS[type] = inp.value; rebuild(); });
+document.getElementById('dataNote').after(inp);
+const tokRow = ML.el('div', 'toks'); inp.after(tokRow);
+
+const prev = new ML.Plot(P.previewCanvas, { aspect: 0.62 });
+const main = new ML.Plot(P.plotCanvas, { aspect: 0.78 });
+
+const C = P.controls;
+const g = ML.group(C, 'Multi-Head Attention');
+const sH = ML.slider(g, { label: 'จำนวน heads', min: 1, max: 8, value: 4 }, () => { headView = 0; compute(); });
+const sD = ML.select(g, { label: 'd_model', options: [['16', '16'], ['32', '32'], ['64', '64'], ['128', '128']], value: '64' }, () => compute());
+const sT = ML.slider(g, { label: 'temperature', min: -1, max: 0.6, step: 0.02, value: 1, log: true }, () => compute());
+const cM = ML.check(g, { label: 'causal mask (แบบ GPT)', value: false }, () => compute());
+const g2 = ML.group(C, 'Embedding');
+const sP = ML.slider(g2, { label: 'น้ำหนัก positional encoding', min: 0, max: 2, step: 0.05, value: 0.5 }, () => compute());
+const sS = ML.slider(g2, { label: 'random seed (W_Q, W_K)', min: 1, max: 30, value: 1 }, () => compute());
+
+ML.legend(P.legend, [['sq', '#0a0f1e;border:1px solid rgba(255,255,255,.2)', 'น้ำหนักต่ำ'], ['sq', '#8b9cff', 'น้ำหนักสูง'], ['sq', '#fff', 'Query ที่เลือก']]);
+const setM = ML.metrics(P.metricsHost, [['n', 'จำนวนโทเคน'], ['dk', 'd_k ต่อ head'], ['pa', 'พารามิเตอร์ Q,K,V,O'], ['en', 'Entropy เฉลี่ย']]);
+
+// sub views
+const arcPlot = ML.sub(P.extra, 'Attention ของโทเคนที่เลือก', 0.3, { l: 0, r: 0, t: 0, b: 0 }); arcPlot.axes = false;
+const headsWrap = ML.el('div', 'sub'); headsWrap.innerHTML = '<div class="sub-title">ทุก heads</div><div class="heads viz" id="heads"></div>'; P.extra.append(headsWrap);
+const pePlot = ML.sub(P.extra, 'Positional encoding (แถว = ตำแหน่ง, คอลัมน์ = มิติ)', 0.28, { l: 0, r: 0, t: 0, b: 0 }); pePlot.axes = false;
+
+// ---------- math ----------
+const hash = (s) => { let h = 2166136261; for (const ch of s) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+function embed(tok, d) {
+  const v = new Float64Array(d), s = '#' + tok.toLowerCase() + '#', grams = [s];
+  const cs = [...s]; for (let i = 0; i + 3 <= cs.length; i++) grams.push(cs.slice(i, i + 3).join(''));
+  for (const gr of grams) { const r = ML.rng(hash(gr)); for (let k = 0; k < d; k++) v[k] += ML.randn(r); }
+  let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n / d) || 1;
+  return v.map((x) => x / n);
+}
+function posEnc(n, d) { return Array.from({ length: n }, (_, p) => Array.from({ length: d }, (_, i) => (i % 2 ? Math.cos : Math.sin)(p / Math.pow(10000, (2 * Math.floor(i / 2)) / d)))); }
+function compute() {
+  const d = +sD.get(), H = sH.get(), dk = Math.max(1, Math.floor(d / H)), n = tokens.length, T = sT.get();
+  PE = posEnc(n, d);
+  const X = tokens.map((t, p) => { const e = embed(t, d); return e.map((x, i) => x + sP.get() * PE[p][i]); });
+  attn = [];
+  const r = ML.rng(sS.get() * 977);
+  let ent = 0;
+  for (let h = 0; h < H; h++) {
+    const Wq = [], Wk = [];
+    for (let i = 0; i < d; i++) { const q = [], k = []; for (let j = 0; j < dk; j++) { const a = ML.randn(r) / Math.sqrt(d); q.push(a); k.push(a + (0.7 * ML.randn(r)) / Math.sqrt(d)); } Wq.push(q); Wk.push(k); }
+    const proj = (W) => X.map((x) => { const o = new Array(dk).fill(0); for (let i = 0; i < d; i++) for (let j = 0; j < dk; j++) o[j] += x[i] * W[i][j]; return o; });
+    const Q = proj(Wq), K = proj(Wk), A = [];
+    for (let i = 0; i < n; i++) {
+      const row = []; let mx = -Infinity;
+      for (let j = 0; j < n; j++) { let s = 0; for (let k = 0; k < dk; k++) s += Q[i][k] * K[j][k]; s = s / Math.sqrt(dk) / T; if (cM.get() && j > i) s = -Infinity; row.push(s); if (s > mx) mx = s; }
+      let z = 0; for (let j = 0; j < n; j++) { row[j] = Math.exp(row[j] - mx); z += row[j]; }
+      for (let j = 0; j < n; j++) { row[j] /= z; if (row[j] > 0) ent -= row[j] * Math.log2(row[j]); }
+      A.push(row);
+    }
+    attn.push(A);
+  }
+  setM('n', n); setM('dk', dk); setM('pa', (4 * d * d).toLocaleString()); setM('en', n ? (ent / (H * n)).toFixed(2) + ' bits' : '–');
+  if (headView > H) headView = 0;
+  drawAll();
+}
+const viewMatrix = () => (headView > 0 ? attn[headView - 1] : avgMatrix());
+const avgMatrix = () => {
+  const n = tokens.length; return Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => attn.reduce((s, A) => s + A[i][j], 0) / attn.length));
+};
+const shade = (v) => { const a = Math.min(1, Math.pow(v, 0.7)); const B = ML.BGRGB, A = [139, 156, 255]; return `rgb(${B.map((b, i) => Math.round(b + (A[i] - b) * a)).join(',')})`; };
+
+// ---------- drawing ----------
+function heatmap(plot, M, o = {}) {
+  const c = plot.ctx, n = M.length; plot.clear();
+  const lab = o.labels ? Math.min(90, plot.W * 0.16) : 0, top = o.labels ? Math.min(70, plot.W * 0.12) : 0;
+  const cell = Math.min((plot.W - lab - 8) / n, (plot.H - top - 8) / n), x0 = lab, y0 = top;
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { c.fillStyle = shade(M[i][j]); c.fillRect(x0 + j * cell, y0 + i * cell, cell - 1, cell - 1); }
+  if (o.labels) {
+    c.font = `${Math.max(9, Math.min(13, cell * 0.45))}px ${getComputedStyle(document.body).fontFamily}`; c.textBaseline = 'middle';
+    tokens.forEach((t, i) => {
+      c.fillStyle = i === sel ? '#fff' : '#97a0b6'; c.textAlign = 'right'; c.fillText(t, x0 - 8, y0 + i * cell + cell / 2);
+      c.save(); c.translate(x0 + i * cell + cell / 2, y0 - 8); c.rotate(-Math.PI / 4); c.textAlign = 'left'; c.fillStyle = '#97a0b6'; c.fillText(t, 0, 0); c.restore();
+    });
+    if (cell > 26) { c.font = `10px ${getComputedStyle(document.body).fontFamily}`; c.textAlign = 'center'; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (M[i][j] > 0.005) { c.fillStyle = M[i][j] > 0.45 ? '#0a0f1e' : 'rgba(255,255,255,.55)'; c.fillText(M[i][j].toFixed(2), x0 + j * cell + cell / 2, y0 + i * cell + cell / 2); } }
+  }
+  if (sel < n) { c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.strokeRect(x0 - 0.5, y0 + sel * cell - 0.5, n * cell, cell); }
+  plot._hm = { x0, y0, cell, n };
+}
+function drawArcs() {
+  const p = arcPlot, c = p.ctx, n = tokens.length, M = viewMatrix(); p.clear();
+  if (!n) return;
+  const xs = tokens.map((_, i) => ((i + 0.5) / n) * p.W), base = p.H - 26;
+  c.font = `12px ${getComputedStyle(document.body).fontFamily}`; c.textAlign = 'center';
+  for (let j = 0; j < n; j++) {
+    const w = M[sel][j]; if (w < 0.01) continue;
+    const xa = xs[sel], xb = xs[j], mid = (xa + xb) / 2, hgt = Math.min(base - 8, Math.abs(xb - xa) * 0.55 + 14);
+    c.strokeStyle = `rgba(139,156,255,${0.2 + 0.8 * w})`; c.lineWidth = 1 + 9 * w;
+    c.beginPath(); c.moveTo(xa, base - 8); c.quadraticCurveTo(mid, base - 8 - hgt * 1.6, xb, base - 8); c.stroke();
+  }
+  tokens.forEach((t, i) => { c.fillStyle = i === sel ? '#fff' : '#97a0b6'; c.fillText(t, xs[i], base + 12); });
+}
+function drawHeads() {
+  const host = document.getElementById('heads'); host.innerHTML = '';
+  const views = [{ k: 0, name: 'เฉลี่ย' }].concat(attn.map((_, h) => ({ k: h + 1, name: 'head ' + (h + 1) })));
+  views.forEach((v) => {
+    const w = ML.el('div', headView === v.k ? 'sel' : ''); const cv = ML.el('canvas'); w.append(cv, ML.el('div', 'h', v.name)); host.append(w);
+    const pl = new ML.Plot(cv, { aspect: 1, noTrack: true }); pl.axes = false;
+    const M = v.k ? attn[v.k - 1] : avgMatrix();
+    heatmap(pl, M);
+    cv.addEventListener('click', () => { headView = v.k; drawAll(); });
+  });
+}
+function drawPE() {
+  const p = pePlot, c = p.ctx, n = PE.length, d = n ? PE[0].length : 0; p.clear(); if (!n) return;
+  const cw = p.W / d, ch = p.H / n;
+  for (let i = 0; i < n; i++) for (let j = 0; j < d; j++) { const v = PE[i][j]; const col = v >= 0 ? ML.C1 : ML.C0, a = Math.abs(v) * 0.85, B = ML.BGRGB; c.fillStyle = `rgb(${B.map((b, k) => Math.round(b + (col[k] - b) * a)).join(',')})`; c.fillRect(j * cw, i * ch, Math.ceil(cw), Math.ceil(ch)); }
+}
+function drawPreview() {
+  const p = prev, c = p.ctx, n = tokens.length, d = 24; p.clear(); if (!n) return;
+  const lab = 80, cw = (p.W - lab - 10) / d, ch = Math.min(26, (p.H - 10) / n);
+  c.font = `12px ${getComputedStyle(document.body).fontFamily}`; c.textAlign = 'right'; c.textBaseline = 'middle';
+  tokens.forEach((t, i) => {
+    const e = embed(t, d); c.fillStyle = '#97a0b6'; c.fillText(t, lab - 8, 5 + i * ch + ch / 2);
+    e.forEach((v, j) => { const col = v >= 0 ? ML.C1 : ML.C0, a = Math.min(1, Math.abs(v) / 2), B = ML.BGRGB; c.fillStyle = `rgb(${B.map((b, k) => Math.round(b + (col[k] - b) * a)).join(',')})`; c.fillRect(lab + j * cw, 5 + i * ch, cw - 1, ch - 1); });
+  });
+}
+function drawTokens() {
+  tokRow.innerHTML = '';
+  tokens.forEach((t, i) => { const b = ML.el('button', 'tok' + (i === sel ? ' on' : ''), t); b.type = 'button'; b.onclick = () => { sel = i; drawAll(); }; tokRow.append(b); });
+}
+function drawAll() {
+  heatmap(main, viewMatrix(), { labels: true });
+  drawArcs(); drawHeads(); drawPE(); drawTokens();
+}
+main.canvas.addEventListener('click', (e) => {
+  const h = main._hm; if (!h) return; const r = main.canvas.getBoundingClientRect(); const i = Math.floor((e.clientY - r.top - h.y0) / h.cell);
+  if (i >= 0 && i < h.n) { sel = i; drawAll(); }
+});
+main.canvas.style.cursor = 'pointer';
+
+function rebuild() {
+  tokens = TEXTS[type].trim().split(/\s+/).filter(Boolean).slice(0, 24);
+  if (sel >= tokens.length) sel = Math.max(0, tokens.length - 1);
+  drawPreview(); compute();
+}
+ML.dataExplorer({ types: TYPES, value: type, notes: NOTES, onChange: (v) => { type = v; inp.value = TEXTS[v]; sel = Math.min(sel, 2); rebuild(); } });
+main.onresize = () => { [main, prev, arcPlot, pePlot].forEach((p) => p.resize()); drawPreview(); drawAll(); };
+rebuild();
+ML.fx();
+</script>
+</body>
+</html>

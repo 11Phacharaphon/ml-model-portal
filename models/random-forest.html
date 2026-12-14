@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Random Forest — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script src="../assets/algos.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'random-forest',
+  lead: 'รวมพลังของต้นไม้ตัดสินใจหลายต้น แต่ละต้นเห็นข้อมูลและฟีเจอร์ต่างกันเล็กน้อย แล้วให้ทุกต้นโหวตคำตอบร่วมกัน',
+  intro: [
+    'Random Forest เป็นเทคนิค <b>Bagging</b> ต้นไม้แต่ละต้นถูกฝึกบน <b>bootstrap sample</b> (สุ่มแบบใส่คืน) และสุ่มเลือกฟีเจอร์ในแต่ละการแบ่ง',
+    'ต้นไม้เดี่ยวมี variance สูง แต่เมื่อเฉลี่ยหลายต้นที่ไม่สัมพันธ์กัน ความผิดพลาดจะหักล้างกัน ได้ขอบเขตที่เรียบและทนต่อ noise มากขึ้น',
+  ],
+  steps: [
+    'สุ่มข้อมูล train แบบ bootstrap สำหรับต้นไม้แต่ละต้น',
+    'ทุกการแบ่ง สุ่มเลือกเฉพาะบางฟีเจอร์มาพิจารณา',
+    'ฝึกต้นไม้ทั้งหมดแยกกัน (ทำขนานกันได้)',
+    'ทำนายโดยการโหวตเสียงข้างมาก',
+  ],
+  formula: 'ŷ(x) = mode{ h₁(x), h₂(x), …, h_T(x) }\n\nP(class=1 | x) = (1/T) Σₜ 𝟙[hₜ(x) = 1]\n\nVar(avg) = ρσ² + (1−ρ)σ²/T',
+  pros: ['แม่นยำสูง ใช้งานได้ทันที', 'ลด overfitting ของต้นไม้เดี่ยว', 'วัดความสำคัญของฟีเจอร์ได้'],
+  cons: ['ตีความยากกว่าต้นไม้เดี่ยว', 'ใช้หน่วยความจำและเวลามากขึ้น'],
+});
+
+const NOTES = {
+  blobs: '<b>Blobs</b> — ป่าให้ขอบเขตที่นุ่มนวลกว่าต้นไม้เดี่ยว และทนต่อจุดที่ซ้อนทับกันตรงกลาง',
+  moons: '<b>Moons</b> — เพิ่มจำนวนต้นไม้แล้วสังเกตขั้นบันไดของขอบเขตจะเรียบขึ้นเรื่อย ๆ',
+  circles: '<b>Circles</b> — การโหวตหลายต้นช่วยประมาณวงกลมได้กลมกว่าต้นไม้เดี่ยว',
+  xor: '<b>XOR</b> — แก้ได้ดีเหมือนต้นไม้ แต่ความมั่นใจบริเวณขอบจะค่อย ๆ ไล่ระดับ',
+  spiral: '<b>Spiral</b> — เทียบต้นไม้ต้นเดียวกับทั้งป่า จะเห็นชัดว่า ensemble ลด overfitting ได้',
+};
+
+let forest = [];
+const st = ML.classSetup(P, { type: 'moons', noise: 0.2, notes: NOTES, onChange: () => train() });
+const C = P.controls;
+const g = ML.group(C, 'โมเดล');
+const sT = ML.slider(g, { label: 'n_estimators (จำนวนต้นไม้)', min: 1, max: 100, value: 25 }, () => train());
+const sD = ML.slider(g, { label: 'max_depth', min: 1, max: 15, value: 6 }, () => train());
+const sF = ML.select(g, { label: 'max_features', options: [['1', '1 (สุ่มฟีเจอร์)'], ['2', '2 (ทุกฟีเจอร์)']], value: '1' }, () => train());
+const sR = ML.slider(g, { label: 'max_samples (สัดส่วน)', min: 0.2, max: 1, step: 0.05, value: 1 }, () => train());
+const cB = ML.check(g, { label: 'bootstrap', value: true }, () => train());
+const gv = ML.group(C, 'การแสดงผล');
+const sView = ML.slider(gv, { label: 'แสดงต้นไม้ต้นที่', min: 0, max: 25, value: 0, fmt: (v) => (v === 0 ? 'ทั้งป่า' : '#' + v) }, () => draw());
+st.addDataGroup();
+
+const setM = ML.metrics(P.metricsHost, [['tr', 'Train accuracy'], ['te', 'Test accuracy'], ['one', 'Test (ต้นไม้เดี่ยวเฉลี่ย)'], ['n', 'จำนวนต้นไม้']]);
+const accPlot = ML.sub(P.extra, 'Test accuracy เทียบกับจำนวนต้นไม้');
+
+function train() {
+  const tr = st.split.train;
+  forest = ALG.buildForest(tr.X, tr.y, { nTrees: sT.get(), maxDepth: sD.get(), minSplit: 2, minLeaf: 1, criterion: 'gini', maxFeatures: +sF.get(), sampleRatio: sR.get(), bootstrap: cB.get(), seed: st.seed * 17 });
+  sView.setMax(forest.length); if (sView.get() > forest.length) sView.set(0);
+  // accuracy curve as trees are added
+  const te = st.split.test, votes = te.X.map(() => 0), curve = [];
+  let single = 0;
+  forest.forEach((t, k) => {
+    let ok1 = 0;
+    te.X.forEach((x, i) => { const v = ALG.treePredict(t, x) >= 0.5 ? 1 : 0; votes[i] += v; if (v === te.y[i]) ok1++; });
+    single += ok1 / te.X.length;
+    curve.push(ML.accuracy(votes.map((v) => v / (k + 1)), te.y));
+  });
+  ML.lineChart(accPlot, [{ data: curve, color: '#8b9cff' }], { label: 'accuracy' });
+  setM('one', ML.pct(single / forest.length)); setM('n', forest.length);
+  draw();
+}
+function draw() {
+  const p = st.plot, v = sView.get();
+  const f = v === 0 ? (x) => ALG.forestPredict(forest, x) : (x) => ALG.treePredict(forest[v - 1], x);
+  p.clear(); p.region((x, y) => f([x, y]), 110);
+  st.points(p);
+  const a = st.acc(f); setM('tr', ML.pct(a.train)); setM('te', ML.pct(a.test));
+}
+
+st.regen();
+ML.fx();
+</script>
+</body>
+</html>

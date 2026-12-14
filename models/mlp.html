@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLP / ANN — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script src="../assets/algos.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'mlp',
+  lead: 'โครงข่ายประสาทเทียมแบบหลายชั้น ต่อนิวรอนเป็นชั้น ๆ แต่ละชั้นแปลงข้อมูลแบบไม่เชิงเส้น จนแยกคลาสที่ซับซ้อนได้',
+  intro: [
+    'Multi-Layer Perceptron ประกอบด้วย <b>input layer</b>, <b>hidden layers</b> และ <b>output layer</b> นิวรอนแต่ละตัวคำนวณผลรวมถ่วงน้ำหนักแล้วผ่าน <b>activation function</b>',
+    'เครือข่ายเรียนรู้ด้วย <b>backpropagation</b> คำนวณ gradient ของ loss ย้อนกลับทีละชั้น แล้วปรับน้ำหนักด้วย SGD หรือ Adam',
+  ],
+  steps: [
+    'Forward pass: คำนวณผลลัพธ์ทีละชั้น',
+    'คำนวณ loss (Binary Cross-Entropy)',
+    'Backward pass: หา gradient ด้วย chain rule',
+    'ปรับน้ำหนัก แล้วทำซ้ำทีละ mini-batch',
+  ],
+  formula: 'h⁽ˡ⁾ = σ(W⁽ˡ⁾ h⁽ˡ⁻¹⁾ + b⁽ˡ⁾)\nŷ = sigmoid(W⁽ᴸ⁾ h⁽ᴸ⁻¹⁾ + b⁽ᴸ⁾)\n\nL = −[y log ŷ + (1−y) log(1−ŷ)] + λ‖W‖²\nW ← W − η ∂L/∂W',
+  pros: ['ประมาณฟังก์ชันใด ๆ ได้ (Universal Approximator)', 'ขยายเป็นโมเดลขนาดใหญ่ได้'],
+  cons: ['ต้องปรับ hyperparameter หลายตัว', 'ตีความยาก (black box)', 'ต้องการข้อมูลมาก'],
+});
+
+const NOTES = {
+  blobs: '<b>Blobs</b> — แม้ไม่มี hidden layer ก็แบ่งได้ ขอบเขตเกือบเป็นเส้นตรง',
+  moons: '<b>Moons</b> — 1 hidden layer ที่มีนิวรอน 4–8 ตัวก็เพียงพอจะโค้งตามรูปพระจันทร์',
+  circles: '<b>Circles</b> — ต้องใช้นิวรอนอย่างน้อย 3 ตัวเพื่อล้อมวงกลม ลองเทียบ ReLU กับ Tanh',
+  xor: '<b>XOR</b> — ปัญหาคลาสสิกที่ perceptron ชั้นเดียวทำไม่ได้ แต่ hidden layer 2 นิวรอนแก้ได้',
+  spiral: '<b>Spiral</b> — โจทย์ยาก ต้องใช้ 2–3 hidden layers นิวรอนหลายตัว และฝึกนานพอ',
+};
+
+let net, epoch = 0, losses = [], playing = false;
+const st = ML.classSetup(P, { type: 'circles', notes: NOTES, onChange: () => reset(), onResize: () => draw() });
+const C = P.controls;
+const ga = ML.group(C, 'สถาปัตยกรรม');
+const sL = ML.slider(ga, { label: 'จำนวน hidden layers', min: 0, max: 4, value: 2 }, () => reset());
+const sH = ML.slider(ga, { label: 'นิวรอนต่อชั้น', min: 1, max: 12, value: 6 }, () => reset());
+const sA = ML.select(ga, { label: 'activation', options: [['relu', 'ReLU'], ['tanh', 'Tanh'], ['sigmoid', 'Sigmoid']], value: 'tanh' }, () => reset());
+const gt = ML.group(C, 'การฝึก');
+const sO = ML.select(gt, { label: 'optimizer', options: [['adam', 'Adam'], ['sgd', 'SGD']], value: 'adam' });
+const sLr = ML.slider(gt, { label: 'learning rate', min: -4, max: 0, step: 0.1, value: 0.01, log: true });
+const sB = ML.slider(gt, { label: 'batch size', min: 1, max: 64, value: 16 });
+const sR = ML.slider(gt, { label: 'L2 regularization', min: -6, max: -1, step: 0.1, value: 1e-6, log: true, fmt: (v) => (v < 1.1e-6 ? '0' : v.toExponential(1)) });
+const bt = ML.el('div', 'btns'); gt.append(bt);
+const bPlay = ML.button(bt, 'เริ่มฝึก', () => { playing = !playing; bPlay.textContent = playing ? 'หยุด' : 'เริ่มฝึก'; if (playing) loop(); });
+ML.button(bt, 'ทีละขั้น', () => { stepEpoch(); draw(); }, true);
+ML.button(bt, 'รีเซ็ต', () => reset(), true);
+st.addDataGroup();
+
+const setM = ML.metrics(P.metricsHost, [['ep', 'Epoch'], ['loss', 'Loss'], ['tr', 'Train accuracy'], ['te', 'Test accuracy']]);
+const lossPlot = ML.sub(P.extra, 'Training loss');
+const netPlot = ML.sub(P.extra, 'โครงสร้างเครือข่าย (สีส้ม = น้ำหนักบวก, สีน้ำเงิน = ลบ)', 0.3, { l: 0, r: 0, t: 0, b: 0 });
+netPlot.axes = false;
+
+function reset() {
+  const sizes = [2]; for (let i = 0; i < sL.get(); i++) sizes.push(sH.get()); sizes.push(1);
+  net = new ALG.MLP(sizes, sA.get(), st.seed * 11 + 1); epoch = 0; losses = [];
+  draw();
+}
+function stepEpoch() {
+  const tr = st.split.train, idx = ML.shuffle([...tr.X.keys()], Math.random), bs = sB.get();
+  const l2 = sR.get() < 1.1e-6 ? 0 : sR.get();
+  let L = 0, nb = 0;
+  for (let i = 0; i < idx.length; i += bs) {
+    const b = idx.slice(i, i + bs);
+    L += net.trainBatch(b.map((j) => tr.X[j]), b.map((j) => tr.y[j]), sLr.get(), l2, sO.get()); nb++;
+  }
+  epoch++; losses.push(L / nb);
+}
+function loop() {
+  if (!playing) return;
+  for (let k = 0; k < 2; k++) stepEpoch();
+  draw();
+  if (epoch >= 3000) { playing = false; bPlay.textContent = 'เริ่มฝึก'; return; }
+  requestAnimationFrame(loop);
+}
+function drawNet() {
+  const p = netPlot, c = p.ctx; p.clear();
+  const S = net.sizes, W = p.W, H = p.H, pos = S.map((n, l) => Array.from({ length: n }, (_, i) => [((l + 0.5) / S.length) * W, ((i + 1) / (n + 1)) * H]));
+  let mx = 1e-9; net.W.forEach((L) => L.forEach((r) => r.forEach((v) => (mx = Math.max(mx, Math.abs(v))))));
+  net.W.forEach((L, l) => L.forEach((r, o) => r.forEach((v, i) => {
+    c.strokeStyle = ML.rgb(v > 0 ? ML.C1 : ML.C0, 0.15 + 0.75 * Math.abs(v) / mx); c.lineWidth = 0.5 + 3 * Math.abs(v) / mx;
+    c.beginPath(); c.moveTo(pos[l][i][0], pos[l][i][1]); c.lineTo(pos[l + 1][o][0], pos[l + 1][o][1]); c.stroke();
+  })));
+  pos.forEach((L, l) => L.forEach(([x, y]) => { c.beginPath(); c.arc(x, y, 7, 0, 6.283); c.fillStyle = ML.BG; c.fill(); c.strokeStyle = l === 0 || l === S.length - 1 ? '#fff' : '#8b9cff'; c.lineWidth = 1.5; c.stroke(); }));
+  c.fillStyle = '#69728a'; c.font = '11px system-ui'; c.textAlign = 'center';
+  S.forEach((n, l) => c.fillText(l === 0 ? 'input' : l === S.length - 1 ? 'output' : 'hidden ' + l, ((l + 0.5) / S.length) * W, H - 6));
+}
+function draw() {
+  const p = st.plot, f = (x) => net.predict(x);
+  p.clear(); p.region((x, y) => f([x, y]), 70); st.points(p);
+  const a = st.acc(f);
+  setM('ep', epoch); setM('loss', losses.length ? losses[losses.length - 1].toFixed(4) : '–'); setM('tr', ML.pct(a.train)); setM('te', ML.pct(a.test));
+  ML.lineChart(lossPlot, [{ data: losses, color: '#8b9cff' }], { zero: true });
+  drawNet();
+}
+
+st.regen();
+ML.fx();
+</script>
+</body>
+</html>

@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K-Means — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script src="../assets/algos.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'kmeans',
+  lead: 'อัลกอริทึมจัดกลุ่มแบบไม่มีผู้สอน แบ่งข้อมูลออกเป็น K กลุ่ม โดยให้แต่ละจุดอยู่ใกล้จุดศูนย์กลางกลุ่มของตัวเองมากที่สุด',
+  intro: [
+    'K-Means ไม่ต้องมีป้ายกำกับ (label) มันสลับทำสองขั้นตอนซ้ำ ๆ คือ <b>Assign</b> จุดเข้ากลุ่มที่ใกล้ที่สุด และ <b>Update</b> ย้ายจุดศูนย์กลางไปที่ค่าเฉลี่ยของกลุ่ม',
+    'ผลลัพธ์ขึ้นกับ <b>การเลือกจุดเริ่มต้น</b> วิธี <b>k-means++</b> กระจายจุดเริ่มต้นให้ห่างกัน ช่วยให้ลู่เข้าเร็วและได้คำตอบดีกว่า',
+  ],
+  steps: [
+    'เลือกจุดศูนย์กลางเริ่มต้น K จุด',
+    'Assign: ทุกจุดเข้ากลุ่มของ centroid ที่ใกล้ที่สุด',
+    'Update: ย้าย centroid ไปที่ค่าเฉลี่ยของสมาชิก',
+    'ทำซ้ำจนกว่า centroid จะไม่ขยับ',
+  ],
+  formula: 'J = Σₖ Σ_{x∈Cₖ} ‖x − μₖ‖²   (inertia)\n\ncᵢ = argminₖ ‖xᵢ − μₖ‖²\nμₖ = (1/|Cₖ|) Σ_{x∈Cₖ} x',
+  pros: ['เร็ว ขยายกับข้อมูลใหญ่ได้', 'เข้าใจง่าย', 'ใช้งานได้หลากหลาย'],
+  cons: ['ต้องกำหนด K เอง', 'สมมติกลุ่มทรงกลมขนาดใกล้กัน', 'ไวต่อจุดเริ่มต้นและ outliers'],
+});
+
+const NOTES = {
+  blobs3: '<b>3 กลุ่มชัดเจน</b> — กรณีอุดมคติ ตั้ง K=3 แล้วจะลู่เข้าภายในไม่กี่รอบ กราฟ Elbow หักชัดที่ K=3',
+  blobs5: '<b>5 กลุ่ม</b> — ลองใช้ Random init หลายครั้ง บางครั้งจะติดคำตอบที่ไม่ดี (local minimum)',
+  aniso: '<b>กลุ่มยืด</b> — K-Means สมมติกลุ่มกลม จึงมักตัดกลุ่มที่ยืดผิดแนว',
+  density: '<b>ความหนาแน่นต่างกัน</b> — กลุ่มใหญ่ที่กระจายมักถูกแบ่ง ขณะที่กลุ่มเล็กแน่นอาจถูกรวม',
+  moons: '<b>Moons</b> — ตัวอย่างที่ K-Means ล้มเหลว เพราะขอบเขต Voronoi เป็นเส้นตรงเสมอ',
+  uniform: '<b>ไม่มีกลุ่ม</b> — K-Means ยังแบ่งเป็น K ส่วนได้เสมอ แม้ไม่มีโครงสร้างจริง กราฟ Elbow จะไม่มีจุดหัก',
+};
+
+let type = 'blobs3', seed = 1, X, Cc, lab, iter = 0, trails = [], converged = false, timer = null;
+const prev = new ML.Plot(P.previewCanvas, { aspect: 0.78, domain: [-1.6, 1.6, -1.25, 1.25] });
+const plot = new ML.Plot(P.plotCanvas, { aspect: 0.72, domain: [-1.6, 1.6, -1.15, 1.15] });
+const RGB = ML.PALETTE.map(ML.hexToRgb);
+
+const Cn = P.controls;
+const g = ML.group(Cn, 'โมเดล');
+const sK = ML.slider(g, { label: 'K (จำนวนกลุ่ม)', min: 1, max: 10, value: 3 }, () => { reset(); elbow(); });
+const sI = ML.select(g, { label: 'init', options: [['kpp', 'k-means++'], ['random', 'Random']], value: 'kpp' }, () => reset());
+const sSeed = ML.slider(g, { label: 'random seed', min: 1, max: 50, value: 1 }, () => reset());
+const sSp = ML.slider(g, { label: 'ความเร็วแอนิเมชัน', min: 1, max: 10, value: 5 });
+const bt = ML.el('div', 'btns'); g.append(bt);
+const bRun = ML.button(bt, 'รันจนลู่เข้า', () => play());
+ML.button(bt, 'ทีละขั้น', () => { stop(); step(); draw(); }, true);
+ML.button(bt, 'รีเซ็ต', () => reset(), true);
+const gd = ML.group(Cn, 'ข้อมูล');
+const sN = ML.slider(gd, { label: 'จำนวนจุด', min: 50, max: 600, step: 10, value: 300 }, () => regen());
+const b2 = ML.el('div', 'btns'); gd.append(b2);
+ML.button(b2, 'สุ่มข้อมูลใหม่', () => { seed++; regen(); }, true);
+
+ML.legend(P.legend, [['', '#cbd5e1', 'จุดข้อมูล (สีตามกลุ่ม)'], ['sq', '#fff', 'Centroid'], ['ln', 'rgba(255,255,255,.5)', 'เส้นทางการเคลื่อนที่']]);
+const setM = ML.metrics(P.metricsHost, [['it', 'Iteration'], ['in', 'Inertia'], ['st', 'สถานะ']]);
+const elbowPlot = ML.sub(P.extra, 'Elbow method: Inertia เทียบกับ K', 0.3);
+
+function regen() { X = ML.clusterData(type, sN.get(), seed); prev.clear(); prev.points(X, null, { r: 3.2 }); reset(); elbow(); }
+function reset() {
+  stop();
+  Cc = ALG.kmeansInit(X, sK.get(), sI.get() === 'kpp' ? 'kpp' : 'random', sSeed.get() * 101 + seed);
+  lab = ALG.kmeansAssign(X, Cc); iter = 0; converged = false; trails = Cc.map((c) => [[...c]]);
+  draw();
+}
+function step() {
+  if (converged) return;
+  lab = ALG.kmeansAssign(X, Cc);
+  const N = ALG.kmeansUpdate(X, lab, Cc);
+  const mv = N.reduce((s, c, j) => s + Math.hypot(c[0] - Cc[j][0], c[1] - Cc[j][1]), 0);
+  Cc = N; N.forEach((c, j) => trails[j].push([...c])); iter++;
+  lab = ALG.kmeansAssign(X, Cc);
+  if (mv < 1e-6) converged = true;
+}
+function play() {
+  if (timer) { stop(); return; }
+  bRun.textContent = 'หยุด';
+  const tick = () => { step(); draw(); if (converged || iter > 100) { stop(); return; } timer = setTimeout(tick, 1100 / sSp.get()); };
+  tick();
+}
+function stop() { if (timer) clearTimeout(timer); timer = null; bRun.textContent = 'รันจนลู่เข้า'; }
+function draw() {
+  const p = plot; p.clear();
+  p.region((x, y) => { let b = 0, bd = Infinity; Cc.forEach((c, j) => { const d = (x - c[0]) ** 2 + (y - c[1]) ** 2; if (d < bd) { bd = d; b = j; } }); return RGB[b % 10]; }, 160, 0.14);
+  p.points(X, null, { r: 3.6, colors: lab.map((l) => ML.PALETTE[l % 10]) });
+  const c = p.ctx; c.save();
+  trails.forEach((t) => { c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 1.3; c.setLineDash([3, 3]); c.beginPath(); t.forEach(([x, y], i) => (i ? c.lineTo(p.sx(x), p.sy(y)) : c.moveTo(p.sx(x), p.sy(y)))); c.stroke(); });
+  c.setLineDash([]);
+  Cc.forEach(([x, y], j) => { const X0 = p.sx(x), Y0 = p.sy(y); c.fillStyle = ML.PALETTE[j % 10]; c.strokeStyle = '#fff'; c.lineWidth = 2.5; c.beginPath(); c.rect(X0 - 7, Y0 - 7, 14, 14); c.fill(); c.stroke(); });
+  c.restore();
+  setM('it', iter); setM('in', ALG.inertia(X, lab, Cc).toFixed(2)); setM('st', converged ? 'ลู่เข้าแล้ว' : 'กำลังเรียนรู้');
+}
+function elbow() {
+  const vals = []; for (let k = 1; k <= 10; k++) { let best = Infinity; for (let s = 0; s < 3; s++) best = Math.min(best, ALG.kmeansRun(X, k, 'kpp', s * 7 + 3).inertia); vals.push(best); }
+  const ep = elbowPlot; ep.setDomain(0.5, 10.5, 0, Math.max(...vals) * 1.08); ep.clear();
+  ep.line(vals.map((_, i) => i + 1), vals, { color: '#8b9cff', width: 2 });
+  const c = ep.ctx; vals.forEach((v, i) => { c.beginPath(); c.arc(ep.sx(i + 1), ep.sy(v), i + 1 === sK.get() ? 6 : 3.5, 0, 6.283); c.fillStyle = i + 1 === sK.get() ? '#fff' : '#8b9cff'; c.fill(); });
+}
+
+ML.dataExplorer({ types: ML.CLUSTER_TYPES, value: type, notes: NOTES, onChange: (v) => { type = v; regen(); } });
+plot.onresize = () => { plot.resize(); prev.resize(); elbowPlot.resize(); prev.clear(); prev.points(X, null, { r: 3.2 }); draw(); elbow(); };
+regen();
+ML.fx();
+</script>
+</body>
+</html>

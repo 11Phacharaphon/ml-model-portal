@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SVM — ML Model Portal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main class="page" id="app"></main>
+<script src="../assets/common.js"></script>
+<script src="../assets/algos.js"></script>
+<script>
+const P = ML.buildPage({
+  slug: 'svm',
+  lead: 'หาเส้นแบ่งที่อยู่ห่างจากจุดข้อมูลของทั้งสองคลาสมากที่สุด และใช้ kernel trick เพื่อแบ่งข้อมูลที่ไม่เป็นเชิงเส้น',
+  intro: [
+    'Support Vector Machine เลือกไฮเปอร์เพลนที่มี <b>margin</b> กว้างที่สุด จุดที่อยู่บนหรือในขอบ margin เรียกว่า <b>support vectors</b> ซึ่งเป็นจุดเดียวที่กำหนดโมเดล',
+    '<b>Kernel</b> เช่น RBF หรือ Polynomial ทำให้เสมือนยกข้อมูลไปยังมิติที่สูงขึ้น ซึ่งข้อมูลอาจแบ่งด้วยเส้นตรงได้',
+  ],
+  steps: [
+    'กำหนด kernel K(x, x′) วัดความคล้ายระหว่างจุด',
+    'แก้ปัญหา optimization แบบ dual (ที่นี่ใช้ SMO)',
+    'จุดที่ αᵢ > 0 คือ support vectors',
+    'ทำนายด้วยเครื่องหมายของ f(x)',
+  ],
+  formula: 'min ½‖w‖² + C Σ ξᵢ\ns.t. yᵢ(w·φ(xᵢ) + b) ≥ 1 − ξᵢ\n\nf(x) = Σ αᵢ yᵢ K(xᵢ, x) + b\n\nRBF:  K = exp(−γ‖x − x′‖²)\nPoly: K = (γ x·x′ + 1)^d',
+  pros: ['ทำงานดีกับข้อมูลมิติสูง', 'ขอบเขตชัดเจน ทนต่อ overfitting เมื่อปรับ C ดี', 'ยืดหยุ่นด้วย kernel'],
+  cons: ['ช้าเมื่อข้อมูลมาก (O(n²) ขึ้นไป)', 'ต้องปรับ C และ γ อย่างระมัดระวัง'],
+});
+
+const NOTES = {
+  blobs: '<b>Blobs</b> — Linear kernel ก็เพียงพอ สังเกตว่ามี support vectors เพียงไม่กี่จุดที่กำหนดเส้นแบ่ง',
+  moons: '<b>Moons</b> — Linear ทำได้ไม่ดี ลอง RBF แล้วปรับ γ ประมาณ 1–5',
+  circles: '<b>Circles</b> — Polynomial ดีกรี 2 หรือ RBF แบ่งวงกลมได้สมบูรณ์ เพราะ x²+y² แยกสองคลาสได้',
+  xor: '<b>XOR</b> — Polynomial ดีกรี 2 จับเทอม x·y ได้พอดี หรือใช้ RBF',
+  spiral: '<b>Spiral</b> — ต้องใช้ RBF ที่ γ สูง ระวัง C สูงเกินไปจะ overfit',
+};
+
+let model;
+const st = ML.classSetup(P, { type: 'moons', n: 160, notes: NOTES, onChange: () => run(), legend: [['', 'transparent;border:2px solid #fff', 'Support vector'], ['ln', '#fff', 'f(x)=0'], ['ln', 'rgba(255,255,255,.45)', 'margin f(x)=±1']] });
+const C = P.controls;
+const g = ML.group(C, 'โมเดล');
+const sK = ML.select(g, { label: 'kernel', options: [['linear', 'Linear'], ['rbf', 'RBF (Gaussian)'], ['poly', 'Polynomial']], value: 'rbf' }, () => { sync(); run(); });
+const sC = ML.slider(g, { label: 'C (ค่าปรับโทษ)', min: -2, max: 3, step: 0.1, value: 1, log: true }, () => run());
+const sG = ML.slider(g, { label: 'gamma (γ)', min: -1.5, max: 2, step: 0.05, value: 2, log: true }, () => run());
+const sDeg = ML.slider(g, { label: 'degree', min: 2, max: 5, value: 2 }, () => run());
+const cM = ML.check(g, { label: 'แสดง margin', value: true }, () => run());
+st.addDataGroup();
+st.sN.input.max = 260;
+function sync() { sG.el.style.display = sK.get() === 'linear' ? 'none' : ''; sDeg.el.style.display = sK.get() === 'poly' ? '' : 'none'; }
+
+const setM = ML.metrics(P.metricsHost, [['tr', 'Train accuracy'], ['te', 'Test accuracy'], ['sv', 'Support vectors'], ['b', 'Bias (b)']]);
+
+function run() {
+  const tr = st.split.train;
+  model = ALG.svmTrain(tr.X, tr.y, { kernel: sK.get(), C: sC.get(), gamma: sG.get(), degree: sDeg.get() });
+  const p = st.plot, f = (x) => model.decision(x);
+  p.clear();
+  p.region((x, y) => 1 / (1 + Math.exp(-2 * f([x, y]))), 110);
+  p.clip(() => {
+    p.contour((x, y) => f([x, y]), 0, { color: '#fff', width: 2, res: 90 });
+    if (cM.get()) { p.contour((x, y) => f([x, y]), 1, { color: 'rgba(255,255,255,.45)', width: 1.2, dash: [5, 4], res: 90 }); p.contour((x, y) => f([x, y]), -1, { color: 'rgba(255,255,255,.45)', width: 1.2, dash: [5, 4], res: 90 }); }
+  });
+  st.points(p);
+  const c = p.ctx; c.save(); c.strokeStyle = '#fff'; c.lineWidth = 1.5;
+  for (const v of model.sv) { c.beginPath(); c.arc(p.sx(v.x[0]), p.sy(v.x[1]), 8, 0, 6.283); c.stroke(); }
+  c.restore();
+  const a = st.acc((x) => (f(x) >= 0 ? 1 : 0));
+  setM('tr', ML.pct(a.train)); setM('te', ML.pct(a.test)); setM('sv', model.sv.length + ' / ' + tr.X.length); setM('b', model.b.toFixed(3));
+}
+
+sync(); st.regen();
+ML.fx();
+</script>
+</body>
+</html>
